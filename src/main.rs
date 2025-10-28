@@ -1,11 +1,10 @@
-use std::io;
+use std::{env, io};
 use std::io::Write;
 use nix::sys::wait::{waitpid, WaitStatus};
 use nix::unistd::{execve, fork, ForkResult};
 use std::ffi::CString;
 use std::path::PathBuf;
 use std::env::var;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 
 fn get_cmd(input: &str) -> Vec<&str> {
@@ -56,9 +55,9 @@ fn find_cmd_in_path(cmd: &str) -> Option<PathBuf> {
     }
     None
 }
-fn run_cmd(cmd: CString, args: &[&str]) {
-    // let c_command = CString::new(cmd).expect("Failed to convert command to a CString");
-    let mut c_args_vec = vec![cmd.clone()];
+fn run_cmd(cmd: &str, args: &[&str]) {
+    let c_command = CString::new(cmd).expect("Failed to convert command to a CString");
+    let mut c_args_vec = vec![c_command.clone()];
     for arg in args {
         c_args_vec.push(CString::new(*arg).expect("Failed to convert arg to a CString"));
     }
@@ -87,7 +86,7 @@ fn run_cmd(cmd: CString, args: &[&str]) {
 
         Ok(ForkResult::Child) => {
             println!("In child process");
-            let _ = execve::<&CString, &CString>(&cmd, &c_args, &[]);
+            let _ = execve::<&CString, &CString>(&c_command, &c_args, &[]);
             println!("Error executing command");
             // if let Err(e) = execve::<&CString, &CString>(&c_command, &c_args, &[]) {
             //     eprintln!("Error executing command: {}", e);
@@ -103,6 +102,33 @@ fn run_cmd(cmd: CString, args: &[&str]) {
 
 }
 
+fn change_directory(args: &[&str]) {
+    let new_dir;
+    match args.len() {
+        1 => {
+            new_dir = PathBuf::from(var("HOME").expect("HOME environment variable not found"));
+        }
+
+        2 => {
+            new_dir = PathBuf::from(args[1]);
+        }
+
+        _ => {
+            println!("cd: too many arguments");
+            return;
+        }
+    }
+
+    match env::set_current_dir(&new_dir) {
+        Ok(_) => {
+            println!("Change directory to {}", new_dir.display()); // Debug dev print statement
+        }
+        Err(e) => {
+            println!("Error changing directory: {} {}", e, new_dir.display());
+        }
+    }
+}
+
 fn main() {
     loop {
         // REPL loop thingy
@@ -113,24 +139,32 @@ fn main() {
         io::stdin().read_line(&mut input).expect("Failed to read line");
         let input = input.trim();
 
-        if input.to_lowercase() == "exit" {
-            break;
-        } else if input == "" {
-            continue
-        }
-
         let args = get_cmd(input);
 
-        let cmd = find_cmd_in_path(args[0]);
-        match cmd {
-            Some(path) => {
-                println!("Dir is {}", path.display());
-                let cmd_bytes = path.as_os_str().as_bytes();
-                let c_cmd_str = CString::new(cmd_bytes).expect("Failed to convert bytes to a CString");
-                run_cmd(c_cmd_str, &args[1..])
+        if args.is_empty() {
+            continue;
+        }
+
+        println!("{}", env::current_dir().unwrap().display()); // Debug dev print statement
+
+        match args[0] {
+            "exit" => {
+                break;
             }
-            None => {
-                println!("Command not found: {}", input);
+            "cd" => {
+                change_directory(&args)
+            }
+            command => {
+                let cmd = find_cmd_in_path(command);
+                match cmd {
+                    Some(path) => {
+                        println!("Dir is {}", path.display());
+                        run_cmd(&path.to_str().expect("Error Converting PathBuf to Str"), &args[1..])
+                    }
+                    None => {
+                        println!("Command not found: {}", input);
+                    }
+                }
             }
         }
 
